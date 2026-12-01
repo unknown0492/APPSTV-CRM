@@ -15,6 +15,13 @@ require LIB_PATH . FILE_SEPARATOR . 'ShopifySDK' . FILE_SEPARATOR . "vendor/auto
  * So, we have kept app_id in this URL, and using app_id we shall retrieve the access_token and then append it to the redirect_uri
  */
 function install_shopify_app(){
+    // Blocked for security (1.0.47): always refused, for everyone. Keep this first. Replaced by the safe install in 1.0.48
+    http_response_code( 403 );
+    header( 'Cache-Control: no-store' );
+    send_json_mime_type_header();
+    echo createJSONMessage( GENERAL_ERROR_MESSAGE, __FUNCTION__, "Installing the Shopify app is turned off" );
+    return;
+
     global $store_url, $client_id, $globalAccessToken;
     
     //display_php_errors();
@@ -83,6 +90,13 @@ function install_shopify_app(){
  * 
  */
 function generate_shopify_app_token(){
+    // Blocked for security (1.0.47): always refused, for everyone. Keep this first. Replaced by the safe install in 1.0.48
+    http_response_code( 403 );
+    header( 'Cache-Control: no-store' );
+    send_json_mime_type_header();
+    echo createJSONMessage( GENERAL_ERROR_MESSAGE, __FUNCTION__, "Installing the Shopify app is turned off" );
+    return;
+
     global $store_name, $store_url, $client_id, $client_secret, $webhook_return_address;
     /*
     display_php_errors();
