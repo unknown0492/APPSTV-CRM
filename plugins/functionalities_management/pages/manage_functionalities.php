@@ -16,7 +16,7 @@ if( !hasAuthorization( 'manage_functionalities' ) ){
 <div class="post d-flex flex-column-fluid" id="kt_post">
     
     <!--begin::Container-->
-    <div id="kt_content_container" class="container-xxl">
+    <div id="kt_content_container" class="container-fluid">
         <div class="card mb-5 mb-xl-10">
             <!--begin::Card header-->
             <div class="card-header">

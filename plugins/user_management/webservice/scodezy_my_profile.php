@@ -492,7 +492,7 @@ function scodezy_update_self_password(){
         );
         $jwt = createStandardJWT( $payload );
         $rjwt = createStandardRefreshToken( $user[ 'public_key' ], array( 'type' => 'user', 'id' => $user[ 'user_id' ], 'iat' => $now + 1, 'exp' => REFRESH_TOKEN_EXPIRY ) );
-        setcookie( TOKEN_NAME, $jwt, 0, "/" );
+        scodezySetTokenCookie( $jwt );
         $token_id = storeTokenInDB( $rjwt, REFRESH_TOKEN_EXPIRY, $jwt, 0 );
         if( $token_id !== false ){ storeUserIDTokenIDPair( $e_user_id, $token_id ); }
         $data[ 'refresh_token_name' ] = REFRESH_TOKEN_NAME;

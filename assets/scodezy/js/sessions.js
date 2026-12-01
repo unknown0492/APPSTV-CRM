@@ -280,8 +280,7 @@ function sign_out(){
 
 function scodezy_sign_out(){
     var data = {
-        what_do_you_want: "scodezy_sign_out",
-        refresh_token: getDataFromLocalStorage( RTN )
+        what_do_you_want: "scodezy_sign_out"
     };
     
     // Show Loading Animation on the Screen
@@ -289,6 +288,7 @@ function scodezy_sign_out(){
 
     $.ajax({
         url: getWebservice(),
+        headers: getRefreshTokenHeaders(),
         type: 'POST',
         data: data,
         success: function( returned_data ){
@@ -332,8 +332,7 @@ function scodezy_sign_out(){
 
 function extend_session(){
     var data = {
-        what_do_you_want: "scodezy_extend_session",
-        refresh_token: getDataFromLocalStorage( RTN )
+        what_do_you_want: "scodezy_extend_session"
     };
     
     // Show Loading Animation on the Screen
@@ -341,6 +340,7 @@ function extend_session(){
 
     $.ajax({
         url: getWebservice(),
+        headers: getRefreshTokenHeaders(),
         type: 'POST',
         data: data,
         success: function( returned_data ){

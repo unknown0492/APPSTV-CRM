@@ -1,4 +1,10 @@
 <?php
+    // A PHP session only when it can be used (1.0.12, from gen3 1.0.54): a signed-in browser sends the session cookie,
+    // and signing in (login / scodezy_login) creates it. Apps and devices call without the cookie.
+    if( !defined( 'SCODEZY_NO_SESSION' ) && !isset( $_COOKIE[ session_name() ] )
+            && !in_array( @$_REQUEST[ 'what_do_you_want' ], array( 'login', 'scodezy_login' ), true ) ){
+        define( 'SCODEZY_NO_SESSION', true );
+    }
     require './load-all.php';
     //print_r( $_REQUEST );
     //display_php_errors();
@@ -91,14 +97,17 @@
     if( isset( $_COOKIE[ TOKEN_NAME ] ) ){
         $globalAccessToken = $_COOKIE[ TOKEN_NAME ];
     }
-    else if( isset( $_REQUEST[ TOKEN_NAME ] ) ){
-        $globalAccessToken = $_REQUEST[ TOKEN_NAME ];
+    // Not from the URL or form data (1.0.12): addresses end up in server logs and browser history
+    else if( isset( $_SERVER[ "HTTP_" . strtoupper( TOKEN_NAME ) ] ) ){
+        // Apps send the token as a request header (as in gen3 / eslink)
+        $globalAccessToken = $_SERVER[ "HTTP_" . strtoupper( TOKEN_NAME ) ];
     }
     if( isset( $_COOKIE[ REFRESH_TOKEN_NAME ] ) ){
         $globalRefreshToken = $_COOKIE[ REFRESH_TOKEN_NAME ];
     }
-    else if( isset( $_REQUEST[ REFRESH_TOKEN_NAME ] ) ){
-        $globalRefreshToken = $_REQUEST[ REFRESH_TOKEN_NAME ];
+
+    else if( isset( $_SERVER[ "HTTP_" . strtoupper( REFRESH_TOKEN_NAME ) ] ) ){
+        $globalRefreshToken = $_SERVER[ "HTTP_" . strtoupper( REFRESH_TOKEN_NAME ) ];
     }
     
 
@@ -127,7 +136,18 @@
         echo createJSONMessage( GENERAL_ERROR_MESSAGE, "webservice", "Webservice does not perform such an action, Sorry !!" );
     }
     else if( in_array( $what_do_you_want, $webservice_fns ) && isWebserviceFunction( $what_do_you_want ) ){
-        $what_do_you_want();
+        // Optional check (1.0.12): a project can define scodezyBeforeAction( $action, $is_public ) in a plugin's includes
+        // folder, e.g. to check property access. It returns true to allow the action, or a message to refuse it.
+        // Anything else is refused too. Without this function nothing changes.
+        $before_action = function_exists( 'scodezyBeforeAction' )
+                       ? scodezyBeforeAction( $what_do_you_want, in_array( $what_do_you_want, $special_fns ) ) : true;
+        if( $before_action === true ){
+            $what_do_you_want();
+        }
+        else{
+            echo createJSONMessage( GENERAL_ERROR_MESSAGE, $what_do_you_want,
+                                    is_string( $before_action ) && $before_action !== '' ? $before_action : "You don't have access to this action" );
+        }
     }
     else{
         echo createJSONMessage( GENERAL_ERROR_MESSAGE, "webservice", "Webservice does not perform such an action, Sorry !!" );
@@ -288,8 +308,7 @@
             $jwt = createStandardJWT( $payload );
             //echo $value[ 'public_key' ];
             $rjwt = createStandardRefreshToken( $value[ 'public_key' ], $refresh_payload );
-            setcookie( TOKEN_NAME, $jwt, 0, "/" );
-            //setcookie( REFRESH_TOKEN_NAME, $rjwt );
+            scodezySetTokenCookie( $jwt );
             
             // Create a DB entry for app_tokens and refresh_tokens
             $tokenID = storeTokenInDB( $rjwt, REFRESH_TOKEN_EXPIRY, $jwt, 0 );
@@ -318,162 +337,115 @@
         
     }
     
+    /**
+     * @description Renews a sign-in. Needs the access token cookie (it may have expired) and the refresh token (cookie
+     *              or header). Since 1.0.12 both must belong to the same user, an unreadable refresh token is refused,
+     *              and the role and names come from the database, not from the old token.
+     * @returns {array|null} Data for the answer with the new refresh token. null if refused: the answer is already printed
+     */
     function scodezy_get_new_access_token(){
-        $jwt = $_COOKIE[ TOKEN_NAME ];
-        //print_r($jwt);
-        //$rjwt = request( REFRESH_TOKEN_NAME );
-        $rjwt = request( 'refresh_token' );
-        //echo $jwt;
-        
-        if( $rjwt === NULL ){
+        global $globalRefreshToken;
+        $jwt  = isset( $_COOKIE[ TOKEN_NAME ] ) ? (string) $_COOKIE[ TOKEN_NAME ] : '';      // Old access token
+        $rjwt = is_string( $globalRefreshToken ) ? trim( $globalRefreshToken ) : '';         // Refresh token
+
+        if( $rjwt === '' ){
             echo createJSONMessage( GENERAL_ERROR_MESSAGE, __FUNCTION__, "Refresh token is required !" );
-            return;
+            return null;
         }
-        
+
         // Validate the Access Token for its genuineness/checksum
         if( !isValidJWT( $jwt ) ){
             echo createJSONMessage( GENERAL_ERROR_MESSAGE, "webservice", "Access token is invalid !" );
-            return;
+            return null;
         }
-        
-        $e_rjwt = escape_string( $rjwt );
-        
-        // Check if the Refresh Token exist in the DB table refresh_tokens
-        $sql = "SELECT * FROM refresh_tokens WHERE token='$e_rjwt'";
-        $result_set = selectQuery( $sql );
-        if( mysqli_num_rows( $result_set ) == 0 ){
-            // Sign Out the user if the Refresh Token does not exist in the DB
-            scodezy_sign_out();
-            return;
-        }
-        
-        // When the Refresh Token is found in the DB, check if it has been set as is_expired=1
-        $val = mysqli_fetch_object( $result_set );
-        $is_expired = $val->is_expired;
-        // If the Refresh Token has been set as is_expired=1, 
-        // It means that someone is trying to use an expired token, in this case, set the entire chain of linked Refresh Tokens with this user_id to is_expired=1
-        if( $is_expired === "1" ){
-            // Get token_id of this Refresh Token
-            $token_id = $val->token_id;
-            $sql = "SELECT user_id FROM user_tokens WHERE token_id='$token_id'";
-            $result_set = selectQuery( $sql );
-            if( mysqli_num_rows( $result_set ) == 0 ){
-                //echo "here";
-                // Something went wrong
-                scodezy_sign_out();
-                exit();
-            }
-            $val = mysqli_fetch_object( $result_set );
-            $user_id = $val->user_id;
-            
-            // Get all token_id from user_tokens for $user_id
-            $sql = "SELECT * FROM user_tokens WHERE user_id='$user_id'";
-            //echo $sql;
-            $result_set = selectQuery( $sql );
-            $tokenIDs = "";
-            while( ( $val = mysqli_fetch_object( $result_set ) ) !== NULL ){
-                $tokenIDs .= $val->token_id . ',';
-            }
-            $tokenIDs = rtrim( $tokenIDs, "," );
-            //echo "aa: " . $tokenIDs;
-            // For all the $tokenIDs, set is_expired=1 in the refresh_tokens table
-            if( $tokenIDs !== "" ){
-                $sql = "UPDATE refresh_tokens SET is_expired='1' WHERE token_id IN ($tokenIDs)";
-                updateQuery( $sql );
-            }
-            
-            // Sign out the user, unset all cookies and clear localStorage on front end
-            scodezy_sign_out();
-            
-            /*
-            $sql = "UPDATE refresh_tokens SET is_expired='1' WHERE token='$rjwt'";
-            updateQuery( $sql );
-            scodezy_sign_out();
-             * 
-             */
-            exit();
-        }
-        
-        // Refresh Token exist in the DB and is_expired=0
+
+        // Only people renew here: app tokens have no user
         $payload = getJWTPayload( $jwt );
-        // Retrieve the user_id from the JWT
-        $user_id = $payload[ 'user_id' ];
-        
-        // Decrypt the Refresh Token
-        $sql = "SELECT public_key, private_key FROM users WHERE user_id='$user_id'";
-        $result_set = selectQuery( $sql );
-        if( mysqli_num_rows( $result_set ) == 0 ){
-            //echo createJSONMessage( GENERAL_ERROR_MESSAGE, "webservice", "Refresh token is invalid !" );
+        if( !is_array( $payload ) || isset( $payload[ 'app_id' ] ) || empty( $payload[ SESSION_USER_ID ] ) ){
             scodezy_sign_out();
-            return;
+            return null;
         }
-        $val = mysqli_fetch_object( $result_set );
-        $private_key = $val->private_key;
-        $public_key = $val->public_key;
-        $decryptedRefreshToken = decryptData( $private_key, $rjwt );
-        
-        // Check if the Refresh Token is expired (using its iat and exp)
-        if( isAccessTokenExpired( $decryptedRefreshToken ) ){
-            $sql = "UPDATE refresh_tokens SET is_expired='1' WHERE token='$rjwt'";
-            updateQuery( $sql );
+        $user_id   = (string) $payload[ SESSION_USER_ID ];
+        $e_user_id = escape_string( $user_id );
+        $e_rjwt    = escape_string( $rjwt );
+
+        // The refresh token must be stored and belong to this user
+        $result_set = selectQuery( "SELECT rt.token_id, rt.is_expired FROM refresh_tokens rt JOIN user_tokens ut ON ut.token_id=rt.token_id "
+                                 . "WHERE rt.token='$e_rjwt' AND ut.user_id='$e_user_id' LIMIT 1" );
+        $stored     = $result_set ? mysqli_fetch_assoc( $result_set ) : null;
+        if( !$stored ){
             scodezy_sign_out();
-            return;
+            return null;
         }
-        // Refresh token is not expired (using its iat and exp)
+
+        // A used refresh token was sent again: it may have been stolen, so all of this user's refresh tokens stop working
+        if( (string) $stored[ 'is_expired' ] === "1" ){
+            updateQuery( "UPDATE refresh_tokens SET is_expired='1' WHERE token_id IN ( SELECT token_id FROM user_tokens WHERE user_id='$e_user_id' )" );
+            scodezy_sign_out();
+            return null;
+        }
+
+        // The user must still exist, and this sign-in must not have been ended by "sign out other devices"
+        $result_set = selectQuery( "SELECT user_id, role_id, fname, lname, nickname, email, public_key, private_key FROM users WHERE user_id='$e_user_id' LIMIT 1" );
+        $user       = $result_set ? mysqli_fetch_assoc( $result_set ) : null;
+        if( !$user || !siteUserTokenStillAllowed( $payload ) ){
+            scodezy_sign_out();
+            return null;
+        }
+
+        // Decrypt the refresh token: signed by this site, made for this user, and not expired
+        $decrypted = decryptData( $user[ 'private_key' ], $rjwt );
+        $refresh   = ( is_string( $decrypted ) && isValidJWT( $decrypted ) ) ? getJWTPayload( $decrypted ) : null;
+        if( !is_array( $refresh ) || ( $refresh[ 'type' ] ?? '' ) !== 'user' || (string) ( $refresh[ 'id' ] ?? '' ) !== (string) $user[ 'user_id' ]
+                || isAccessTokenExpired( $decrypted ) ){
+            updateQuery( "UPDATE refresh_tokens SET is_expired='1' WHERE token_id='" . intval( $stored[ 'token_id' ] ) . "'" );
+            scodezy_sign_out();
+            return null;
+        }
+
         // Create new access token and new refresh token
+        $now         = currentTimeMilliseconds();
         $new_payload = array(
-            SESSION_AUTHORIZATION => $payload[ SESSION_AUTHORIZATION ],
-            SESSION_USER_ID => $user_id,
-            SESSION_FIRST_NAME => $payload[ 'fname' ],
-            SESSION_LAST_NAME => $payload[ 'lname' ],
-            SESSION_NICK_NAME => $payload[ 'nickname' ],
-            SESSION_EMAIL => $payload[ 'email' ],
-            'HTTP_USER_AGENT' => $_SERVER[ 'HTTP_USER_AGENT' ],
-            'iat' => currentTimeMilliseconds(),
+            SESSION_AUTHORIZATION => $user[ 'role_id' ],
+            SESSION_USER_ID => $user[ 'user_id' ],
+            SESSION_FIRST_NAME => $user[ 'fname' ],
+            SESSION_LAST_NAME => $user[ 'lname' ],
+            SESSION_NICK_NAME => $user[ 'nickname' ],
+            SESSION_EMAIL => $user[ 'email' ],
+            'HTTP_USER_AGENT' => $_SERVER[ 'HTTP_USER_AGENT' ] ?? '',
+            'iat' => $now,
             'exp' => TOKEN_EXPIRY_DURATION
         );
         $new_refresh_payload = array(
             "type" => "user",
-            'id' => $user_id,
-            'iat' => currentTimeMilliseconds(),
+            'id' => $user[ 'user_id' ],
+            'iat' => $now,
             'exp' => REFRESH_TOKEN_EXPIRY
         );
-        $new_jwt = createStandardJWT( $new_payload );
-        //echo $value[ 'public_key' ];
-        $new_rjwt = createStandardRefreshToken( $public_key, $new_refresh_payload );
+        $new_jwt  = createStandardJWT( $new_payload );
+        $new_rjwt = createStandardRefreshToken( $user[ 'public_key' ], $new_refresh_payload );
 
         // Create a DB entry for app_tokens and refresh_tokens
         $tokenID = storeTokenInDB( $new_rjwt, REFRESH_TOKEN_EXPIRY, $new_jwt, 0 );
         if( $tokenID !== FALSE ){
-            storeUserIDTokenIDPair( $user_id, $tokenID );
+            storeUserIDTokenIDPair( $e_user_id, $tokenID );
         }
 
-        setcookie( TOKEN_NAME, "", time()-3600, "/" );
-        //setcookie( REFRESH_TOKEN_NAME, "", time()-3600, "/" );
-        setcookie( TOKEN_NAME, "", 1, "/");     // or we can try this too to unset the cookie
-        unset( $_COOKIE[ TOKEN_NAME ] );
-        //unset( $_COOKIE[ REFRESH_TOKEN_NAME ] );
+        scodezySetTokenCookie( $new_jwt );
 
-        setcookie( TOKEN_NAME, $new_jwt, 0, "/" );
-        //setcookie( REFRESH_TOKEN_NAME, $new_rjwt );
-        
-        // Update previous refresh token in DB is_expired=1
-        $sql = "UPDATE refresh_tokens SET is_expired='1' WHERE token='$rjwt'";
-        updateQuery( $sql );
-        
-        $data = array(
+        // The old refresh token can't be used again
+        updateQuery( "UPDATE refresh_tokens SET is_expired='1' WHERE token_id='" . intval( $stored[ 'token_id' ] ) . "'" );
+
+        // The access token is only in the cookie, where page scripts can't read it (1.0.12)
+        return array(
             "adminpanel_url" => WEBSITE_ADMINPANEL_URL,
             "token_name" => TOKEN_NAME,
             "refresh_token_name" => REFRESH_TOKEN_NAME,
-            TOKEN_NAME => $jwt,
             REFRESH_TOKEN_NAME => $new_rjwt,
             "info" => "Your token has been refreshed !"
         );
-        
-        return $data;
-        
     }
-	
+
     /* 2 */
     function logout(){
         //sessionRevalidate( true );
@@ -569,6 +541,7 @@
     // Token based time extension
     function scodezy_extend_session(){
         $data = scodezy_get_new_access_token();
+        if( $data === null ){ return; }     // Refused, and already answered: a second answer would break the page (1.0.12)
         $data[ 'info' ] = "Session has been extended ";
         
         echo createJSONMessage( GENERAL_SUCCESS_MESSAGE, __FUNCTION__, $data );

@@ -8,15 +8,11 @@
     if( isset( $_COOKIE[ TOKEN_NAME ] ) ){
         $globalAccessToken = $_COOKIE[ TOKEN_NAME ];
     }
-    else if( isset( $_REQUEST[ TOKEN_NAME ] ) ){
-        $globalAccessToken = $_REQUEST[ TOKEN_NAME ];
-    }
+    // Not from the URL or form data (1.0.12)
     if( isset( $_COOKIE[ REFRESH_TOKEN_NAME ] ) ){
         $globalRefreshToken = $_COOKIE[ REFRESH_TOKEN_NAME ];
     }
-    else if( isset( $_REQUEST[ REFRESH_TOKEN_NAME ] ) ){
-        $globalRefreshToken = $_REQUEST[ REFRESH_TOKEN_NAME ];
-    }
+
     checkIfLoggedIn();
 ?>
 
@@ -62,7 +58,7 @@
             $page_name = @$url_params[ 'what_do_you_want' ];
 
             // Get the Plugin-Name from the current_page_name
-            $sql = "SELECT b.plugin_name FROM pages a, plugins b WHERE a.page_name='$page_name' AND (b.plugin_id=a.plugin_id)";
+            $sql = "SELECT b.plugin_name FROM pages a, plugins b WHERE a.page_name='" . escape_string( (string) $page_name ) . "' AND (b.plugin_id=a.plugin_id)";      // Escaped since 1.0.12
             $result_set = selectQuery( $sql );
             if( mysqli_num_rows( $result_set ) == 0 ){
                 //exit( 'No Such Page !' );
