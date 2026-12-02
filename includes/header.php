@@ -22,7 +22,7 @@
     }
 	//die();
 
-    $sql = "Select title, description from pages WHERE page_name = '$current_page_name'";
+    $sql = "Select title, description from pages WHERE page_name = '" . escape_string( (string) $current_page_name ) . "'";      // Escaped since 1.0.12
     $result_set = selectQuery( $sql );
     if( mysqli_num_rows( $result_set ) > 0 ){
         $value = mysqli_fetch_object( $result_set );

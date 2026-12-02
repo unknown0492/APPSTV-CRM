@@ -587,10 +587,22 @@ function clearLocalStorage(){
     localStorage.clear();
 }
 
+/**
+ * @description Request headers with the refresh token (1.0.12: no longer sent as form data)
+ * @returns {object} Headers for $.ajax; empty if there is no refresh token
+ */
+function getRefreshTokenHeaders(){
+    var headers = {};                               // Headers to send
+    var token   = getDataFromLocalStorage( RTN );   // Stored refresh token
+    if( token ){
+        headers[ RTN ] = token;
+    }
+    return headers;
+}
+
 function scodezy_get_new_access_token(){
     var data = {
-        what_do_you_want: "scodezy_get_new_access_token",
-        refresh_token: getDataFromLocalStorage( RTN )
+        what_do_you_want: "scodezy_get_new_access_token"
     };
     
     // Show Loading Animation on the Screen
@@ -598,6 +610,7 @@ function scodezy_get_new_access_token(){
 
     $.ajax({
         url: getWebservice(),
+        headers: getRefreshTokenHeaders(),
         type: 'POST',
         data: data,
         success: function( returned_data ){

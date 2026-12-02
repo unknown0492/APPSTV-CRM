@@ -1,7 +1,15 @@
 <?php
 
 //sessionRevalidate();
-@session_start();
+
+// The entry file defines SCODEZY_NO_SESSION when a PHP session is of no use: API calls from apps and devices never send
+// the session cookie back, so each one left a new, never-read session file on the server (1.0.12, from gen3 1.0.54)
+if( defined( 'SCODEZY_NO_SESSION' ) ){
+    $_SESSION = array();                                     // Reads find nothing, as in a new empty session
+}
+else{
+    @session_start();
+}
 $con = null;
 
 
@@ -602,12 +610,25 @@ function checkPrivilegeForFunction($function_name) {
     }
 }
 
+/**
+ * @description Sets the sign-in cookie (1.0.12). Page scripts cannot read it, other sites cannot send it with their
+ *              requests (except when a link is followed), and over HTTPS it is only ever sent over HTTPS.
+ * @param {string} $jwt - Access token; an empty string removes the cookie
+ * @returns {void}
+ */
+function scodezySetTokenCookie( $jwt ){
+    setcookie( TOKEN_NAME, $jwt, array(
+        'expires'  => ( $jwt === '' ) ? 1 : 0,               // 0 = until the browser is closed
+        'path'     => '/',
+        'secure'   => !empty( $_SERVER[ 'HTTPS' ] ) && strtolower( $_SERVER[ 'HTTPS' ] ) !== 'off',   // Local sites use plain HTTP
+        'httponly' => true,
+        'samesite' => 'Lax'
+    ) );
+}
+
 // Private function for internal calls only
 function sign_out(){
-    setcookie( TOKEN_NAME, "", time()-3600, "/" );
-    //setcookie( REFRESH_TOKEN_NAME, "", time()-3600, "/" );
-    setcookie( TOKEN_NAME, "", 1, "/");     // or we can try this too to unset the cookie
-    //setcookie( REFRESH_TOKEN_NAME, "", 1, "/");     // or we can try this too to unset the cookie
+    scodezySetTokenCookie( '' );
     unset( $_COOKIE[ TOKEN_NAME ] );
     //unset( $_COOKIE[ REFRESH_TOKEN_NAME ] );
 }
@@ -1520,7 +1541,7 @@ function getPageInformation( $page_name = NULL, $page_id = NULL ){
         $sql = "Select * FROM pages WHERE page_id='$page_id'";        
     }
     else{
-        $sql = "Select * FROM pages WHERE page_name='$page_name'";
+        $sql = "Select * FROM pages WHERE page_name='" . escape_string( (string) $page_name ) . "'";      // Escaped since 1.0.12
     }
     $result_set = selectQuery( $sql );
     if( $result_set == NULL ){
@@ -1545,7 +1566,7 @@ function getBreadcrumbHierarchy( $page_name = NULL, $page_id = NULL ){
         $sql = "Select parent_id, page_name, page_title, hierarchy FROM pages WHERE page_id='$page_id'";        
     }
     else{
-        $sql = "Select parent_id, page_name, page_title, hierarchy FROM pages WHERE page_name='$page_name'";
+        $sql = "Select parent_id, page_name, page_title, hierarchy FROM pages WHERE page_name='" . escape_string( (string) $page_name ) . "'";      // Escaped since 1.0.12
     }
     $result_set = selectQuery( $sql );
     if( $result_set == NULL ){
@@ -1667,8 +1688,11 @@ function hasAuthorization( $functionality_name ){
     global $globalAccessToken;
     $jwt = $globalAccessToken;
     $payload = getJWTPayload( $jwt );
-    $role_id = $payload[ SESSION_AUTHORIZATION ];
-    
+    if( !is_array( $payload ) ){                // No token or not a token: refused without PHP warnings in the log (1.0.49)
+        return false;
+    }
+    $role_id = $payload[ SESSION_AUTHORIZATION ] ?? '';
+
     // A user who changed the password with "sign out other devices": older sign-ins are refused (1.0.61)
     if( !siteUserTokenStillAllowed( $payload ) ){
         return false;
@@ -1920,7 +1944,7 @@ function isAccessTokenExpired( $jwt ){
     $tokenParts = explode( '.', $jwt );
     
     if( count( $tokenParts ) !== 3 ){
-        return false;
+        return true;      // Not a token (1.0.12: used to count as "not expired")
     }
     
     $header = base64UrlDecode($tokenParts[0]);
@@ -1931,6 +1955,9 @@ function isAccessTokenExpired( $jwt ){
     //echo $payload;
     
     $data = json_decode( $payload, true );
+    if( !is_array( $data ) || !isset( $data[ 'iat' ], $data[ 'exp' ] ) || !is_numeric( $data[ 'iat' ] ) || !is_numeric( $data[ 'exp' ] ) ){
+        return true;      // Unreadable or no dates (1.0.12)
+    }
     
     $currentTime = currentTimeMilliseconds();
     $initializationTime = $data[ 'iat' ];
@@ -1999,6 +2026,9 @@ function storeAppIDTokenIDPair( $app_id, $token_id ){
 }
 
 function getJWTPayload( $jwt ){
+    if( !is_string( $jwt ) ){                   // No token (NULL): no PHP deprecation notice (1.0.49)
+        return false;
+    }
     // split the token
     $tokenParts = explode( '.', $jwt );
     

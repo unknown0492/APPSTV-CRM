@@ -62,7 +62,7 @@
     //print_r( $hierarchy3 );
     
 ?>
-                <input type="hidden" id="current_page_name" value="<?=$page_name ?>" />
+                <input type="hidden" id="current_page_name" value="<?= htmlspecialchars( (string) $page_name, ENT_QUOTES ) ?>" />
                 <!--begin::Aside-->
                 <div id="kt_aside" class="aside aside-dark aside-hoverable" data-kt-drawer="true" data-kt-drawer-name="aside" data-kt-drawer-activate="{default: true, lg: false}" data-kt-drawer-overlay="true" data-kt-drawer-width="{default:'200px', '300px': '250px'}" data-kt-drawer-direction="start" data-kt-drawer-toggle="#kt_aside_mobile_toggle">
                     <!--begin::Brand-->
@@ -120,7 +120,7 @@
                                     if( isset( $value[ 'children' ] ) && (count($value[ 'children' ]) > 0) ){                                        
                                     $hierarchy2 = $value[ 'children' ];
                                     foreach ( $hierarchy2 as $k2 => $v2 ) {
-                                        if( $v2[ 'visible' ] == "0" )
+                                        if( $v2[ 'visible' ] == "0" || !hasAuthorization( $v2[ 'functionality_name' ] ) )    // Hidden, or the role has no privilege for the page (1.0.12)
                                             continue;
                                      // echo json_encode( $hierarchy2 );
                                     //echo "Checking for Page ID - " . $v2[ 'page_id' ] . "\n";
@@ -143,7 +143,7 @@
                                         
                                             $hierarchy3 = $v2[ 'children' ];
                                             foreach ( $hierarchy3 as $k3 => $v3 ){
-                                                if( $v3[ 'visible' ] == "0" )
+                                                if( $v3[ 'visible' ] == "0" || !hasAuthorization( $v3[ 'functionality_name' ] ) )    // Hidden, or the role has no privilege for the page (1.0.12)
                                                     continue;
                                             
                                         ?>
