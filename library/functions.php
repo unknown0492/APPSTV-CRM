@@ -1673,6 +1673,10 @@ function hasAuthorization( $functionality_name ){
     if( !siteUserTokenStillAllowed( $payload ) ){
         return false;
     }
+    // An app token works only while it is the app's saved, unexpired token and the app isn't blocked (APPSTV 1.0.48)
+    if( !scodezyAppTokenStillAllowed( $jwt, $payload ) ){
+        return false;
+    }
     // Check if this role_id has access to the $functionality_name
     $sql = "SELECT rf.functionality_id, rf.role_id FROM functionalities f, roles_functionalities rf WHERE (f.functionality_name='$functionality_name') AND (f.functionality_id=rf.functionality_id) AND (rf.role_id='$role_id')";
     $result_set = selectQuery( $sql );
@@ -1680,6 +1684,38 @@ function hasAuthorization( $functionality_name ){
         return false;
     }
     return true;
+}
+
+/**
+ * App tokens (they have an app_id) are otherwise valid until their date, even after "expired" is set in the database
+ * or the app is blocked. They are now allowed only if: the app exists and isn't blocked, this exact token is the app's
+ * saved token and isn't marked expired, and the token's role is still the app's role (APPSTV 1.0.48).
+ * Tokens without an app_id (users) are not affected.
+ *
+ * @param string $jwt      The access token (its signature and date are checked before this)
+ * @param array $payload   Its payload
+ * @returns bool true if allowed
+ */
+function scodezyAppTokenStillAllowed( $jwt, $payload ){
+    if( !is_array( $payload ) || !array_key_exists( 'app_id', $payload ) ){
+        return true;
+    }
+    if( !is_string( $payload[ 'app_id' ] ) || $payload[ 'app_id' ] === '' || !is_string( $jwt ) || $jwt === '' ){
+        return false;
+    }
+    $e_app_id = escape_string( $payload[ 'app_id' ] );
+    $e_jwt    = escape_string( $jwt );
+    $sql = "SELECT a.role_id, a.is_blocked FROM apps a, app_tokens at, refresh_tokens rt "
+         . "WHERE (a.app_id='$e_app_id') AND (at.app_id=a.app_id) AND (rt.token_id=at.token_id) AND (rt.access_token='$e_jwt') AND (rt.is_expired=0) LIMIT 1";
+    $result_set = selectQuery( $sql );
+    if( $result_set === NULL || mysqli_num_rows( $result_set ) === 0 ){
+        return false;
+    }
+    $val = mysqli_fetch_object( $result_set );
+    if( intval( $val->is_blocked ) !== 0 ){
+        return false;
+    }
+    return (string) $val->role_id === (string) ( $payload[ SESSION_AUTHORIZATION ] ?? '' );
 }
 
 // Session Based Check

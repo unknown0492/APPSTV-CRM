@@ -98,7 +98,7 @@ function scodezy_authenticate_app(){
     $v_private_key    = $val->private_key;
     
     // Check if the app has been blocked
-    if( $v_is_blocked === 0 ){
+    if( intval( $v_is_blocked ) !== 0 ){            // 1 = blocked. The old check ( === 0 ) never matched the database's text value (1.0.48)
         send_json_mime_type_header();
         echo createJSONMessage( GENERAL_ERROR_MESSAGE, __FUNCTION__, "App has been blocked" );
         return;
