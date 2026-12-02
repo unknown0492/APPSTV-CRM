@@ -619,145 +619,16 @@ function update_prepare_order(){
 }
 
 /**
- * This function is called by the CRON job every 12.10am and deletes all those order entries from prepare_delivery_order  table that were prepared but undelivered
+ * Releases the orders prepared before today (Singapore time). The nightly job runs the same code from the command line
+ * (cron/appstv_orders.php release-prepared). This web version is for a signed-in user with the permission; 1.0.50
+ * removed the app_id parameter and the saved app token the old job sent in the web address.
  */
 function delete_prepared_but_undelivered_orders(){
     checkAuthorizationForFunction( __FUNCTION__ );
-    require_once PLU_PATH . FILE_SEPARATOR . PLUGIN_NAME_CRON_MANAGEMENT . FILE_SEPARATOR . "includes" . FILE_SEPARATOR . "cron.php";
-    
-    display_php_errors();
-    
-    $app_id      = request( 'app_id' );
-    
-    validateEmptyString( $app_id, __FUNCTION__, "App ID is required" );
-    
-    $e_app_id        = escape_string( $app_id );
-    
-    $executed_at     = create_iso_8601_datetime();
-    $cron_params = array(
-        "functionality_name" => __FUNCTION__,
-        "executed_at" => $executed_at        
-    );
-    
-    $result = "";
-    
-    // Check if the app_id is valid
-    $sql = "SELECT app_id FROM apps WHERE app_id='$e_app_id'";
-    $result_set = selectQuery( $sql );
-    if( mysqli_num_rows( $result_set ) === 0 ){
-        
-        $cron_params[ 'status' ] = GENERAL_ERROR_MESSAGE;
-        $cron_params[ 'result' ] = "App is invalid: " . $e_app_id;
-        
-        Cron::log( $cron_params );
-        
-        //send_json_mime_type_header();
-        echo createJSONMessage( GENERAL_ERROR_MESSAGE, __FUNCTION__, "App is invalid: " . $e_app_id );
-        return;
-    }
-    
-    $sql = "SELECT rt.access_token, rt.is_expired FROM refresh_tokens rt, app_tokens at WHERE (at.app_id='$e_app_id') AND (rt.token_id=at.token_id)";
-    $result_set = selectQuery( $sql );
-    if( mysqli_num_rows( $result_set ) === 0 ){
-        
-        $cron_params[ 'status' ] = GENERAL_ERROR_MESSAGE;
-        $cron_params[ 'result' ] = "App is invalid: " . $e_app_id;
-        
-        Cron::log( $cron_params );
-        
-        //send_json_mime_type_header();
-        echo createJSONMessage( GENERAL_ERROR_MESSAGE, __FUNCTION__, "App is invalid: " . $e_app_id );
-        return;
-    }
-    
-    // Generate current date object and compare with dates retrieved from the prepare_delivery_order table
-    $ts_now     = convert_iso_8601_datetime_to_millis( $executed_at );
-    $date_now   = date( 'j', $ts_now/1000 );
-    
-    //echo "Date Now: ". $ts_now ."<br />";
-    //echo "Date Now: ". $executed_at ."<br />";
-    //echo "Date Now: $date_now <br />";
-    
-    $sql            = "SELECT order_id, created_at FROM prepare_delivery_order";
-    $result_set     = selectQuery( $sql );
-    if( mysqli_num_rows( $result_set ) === 0 ){
-        
-        $cron_params[ 'status' ] = GENERAL_SUCCESS_MESSAGE;
-        $cron_params[ 'result' ] = "No orders have been left undelivered after being prepared !";
-        
-        Cron::log( $cron_params );
-        
-        //send_json_mime_type_header();
-        echo createJSONMessage( GENERAL_SUCCESS_MESSAGE, __FUNCTION__, "No orders have been left undelivered after being prepared !" );
-        return;
-    }
-    
-    while( ($val = mysqli_fetch_assoc( $result_set )) !== NULL ){
-        // 1. Convert the created_at to milliseconds, then milliseconds to date
-        $ts_created_at              = convert_iso_8601_datetime_to_millis( $val[ 'created_at' ] );
-        $date_created_at            = date( 'j', $ts_created_at/1000 );
-        
-        //echo "Date Created At: ". $ts_created_at ."<br />";
-        //echo "Date Created At: $date_created_at <br />";
-        
-        // 2. Check if Now and Created_at dates are different
-        if( $date_now == $date_created_at ){
-            //do nothing
-            continue;
-        }
-        
-        $order_id   = $val[ 'order_id' ];
-        $user_id    = "CRON";
-        
-        // Delete the order_id from the prepare_delivery_order table
-        $sql = "DELETE FROM prepare_delivery_order WHERE order_id='$order_id'";
-        $rows = deleteQuery( $sql );
-        if( $rows > 0 ){
-            //$cron_params[ 'status' ] = GENERAL_SUCCESS_MESSAGE;
-            //$cron_params[ 'result' ] = "Order ID $order_id has been deleted from prepare_delivery_order table !";
-            $result .= "Order ID $order_id has been deleted from prepare_delivery_order table ! \n";
 
-            //Cron::log( $cron_params );
-        }
-        else{
-            //$cron_params[ 'status' ] = GENERAL_ERROR_MESSAGE;
-            //$cron_params[ 'result' ] = "Order ID $order_id has not been deleted from prepare_delivery_order table !";
-            $result .= "Order ID $order_id has not been deleted from prepare_delivery_order table ! \n";
-
-            //Cron::log( $cron_params );
-        }
-        
-        
-        // Insert an entry into order_status_history user_id-> CRON
-        OrderStatusHistory::addToOrderStatusHistory( $order_id, $user_id, ORDER::ORDER_STATUS_PREPARED_UNDELIVERED );
-        
-        // UPDATE orders table set order_status = 'prepared_undelivered' where order_id='' and order_status='prepared' (Only those order whose status was prepared)
-        $sql = "UPDATE orders SET order_status='prepared_undelivered' WHERE (order_id='$order_id') AND (order_status='". ORDER::ORDER_STATUS_PREPARED ."')";
-        $rows = updateQuery( $sql );
-        if( $rows > 0 ){
-            //$cron_params[ 'status' ] = GENERAL_SUCCESS_MESSAGE;
-            //$cron_params[ 'result' ] = "Order ID $order_id status has been changed to 'prepared_undelivered' in orders table !";
-            $result .= "Order ID $order_id status has been changed to 'prepared_undelivered' in orders table ! \n";
-
-            //Cron::log( $cron_params );
-        }
-        else{
-            // $cron_params[ 'status' ] = GENERAL_ERROR_MESSAGE;
-            //$cron_params[ 'result' ] = "Order ID $order_id status has not been changed to 'prepared_undelivered' in orders table !";
-            $result .= "Order ID $order_id status has not been changed to 'prepared_undelivered' in orders table ! \n";
-
-            // Cron::log( $cron_params );
-        }
-    }
-    
-    $result .= "CRON executed successfully !";
-    $cron_params[ 'status' ] = GENERAL_SUCCESS_MESSAGE;
-    $cron_params[ 'result' ] = $result;
-    
-    Cron::log( $cron_params );
-    
-    //send_json_mime_type_header();
-    echo createJSONMessage( GENERAL_SUCCESS_MESSAGE, __FUNCTION__, "CRON executed successfully !" );
+    $run = appstv_release_prepared_undelivered_orders();
+    send_json_mime_type_header();
+    echo createJSONMessage( $run[ "status" ], __FUNCTION__, $run[ "status" ] === GENERAL_SUCCESS_MESSAGE ? "Released " . $run[ "released" ] . " order(s)" : $run[ "result" ] );
     return;
 }
 
