@@ -1437,21 +1437,52 @@ function getAppMetaValue( $app_id, $ameta_key ){
  * @return null
  */
 function generatePrivateLink( $real_link, $name = "", $type = "page", $single_use = true, $mime_type = "auto" ){
-    $timestamp = currentTimeMilliseconds();
-    $code = base64_encode( hashPassword( $timestamp ) );
-    //$single_use = true;
+    // 1.0.23: 48 random hex characters (was base64 of a password hash: "+", "/" and "=" broke in addresses); values escaped
+    $code = bin2hex( random_bytes( 24 ) );
     $createdOn = currentTimeMilliseconds();
-    
+
     $private_link = getSiteRootPath() . "/links.php?code=";
-                
+
     $sql = "INSERT INTO private_links( `code`, `real_link`, `name`, `type`, `mime_type`, `single_use`, `created_on` ) "
-            . "VALUES( '$code', '$real_link', '$name', '$type', '$mime_type', '$single_use', '$createdOn' )";
+            . "VALUES( '$code', '" . escape_string( (string) $real_link ) . "', '" . escape_string( (string) $name ) . "', '"
+            . ( $type === 'file' ? 'file' : 'page' ) . "', '" . escape_string( (string) $mime_type ) . "', '" . ( $single_use ? 1 : 0 ) . "', '$createdOn' )";
     $rows = insertQuery( $sql );
     if( $rows > 0 ){
         $private_link .= $code;
         return $private_link;
     }
     return NULL;
+}
+
+/**
+ * @description The file on this server's disk behind a private file link (1.0.23). Only a plain file name in data/exports/ is
+ *              allowed; the stored link is an address like http(s)://<site>/data/exports/<name>, never fetched over HTTP.
+ * @param {string} $real_link - private_links.real_link
+ * @returns {string} Full path of an existing file, or '' when the link points anywhere else
+ */
+function scodezyPrivateLinkLocalFile( $real_link ){
+    $path = (string) parse_url( (string) $real_link, PHP_URL_PATH );
+    $marker = '/' . DIRNAME_DATA . '/' . DIRNAME_EXPORTS . '/';
+    $at = strrpos( str_replace( '\\', '/', $path ), $marker );
+    if( $at === false ){ return ''; }
+    $name = rawurldecode( substr( str_replace( '\\', '/', $path ), $at + strlen( $marker ) ) );
+    if( !preg_match( '/^[A-Za-z0-9][A-Za-z0-9._\-]{0,200}$/', $name ) || strpos( $name, '..' ) !== false ){ return ''; }
+    $dir  = realpath( DAT_PATH . '/' . DIRNAME_EXPORTS );
+    $file = realpath( DAT_PATH . '/' . DIRNAME_EXPORTS . '/' . $name );
+    if( $dir === false || $file === false || strpos( $file, $dir . DIRECTORY_SEPARATOR ) !== 0 || !is_file( $file ) ){ return ''; }
+    return $file;
+}
+
+/**
+ * @description The address behind a private page link, only when it is on this website (1.0.23)
+ * @param {string} $real_link - private_links.real_link
+ * @returns {string} The address, or '' for anything else
+ */
+function scodezyPrivateLinkSiteUrl( $real_link ){
+    $real_link = trim( (string) $real_link );
+    $root = rtrim( getSiteRootPath(), '/' ) . '/';
+    if( preg_match( '/[\r\n\s]/', $real_link ) || stripos( $real_link, $root ) !== 0 ){ return ''; }
+    return $real_link;
 }
 
 /**
@@ -1462,15 +1493,15 @@ function generatePrivateLink( $real_link, $name = "", $type = "page", $single_us
  * @return bool true on success, false otherwise
  */
 function setPrivateLinkAsUsed( $code ){
-    // Check if the code is valid
-    $sql = "SELECT code FROM private_links WHERE code='$code'";
-    //echo $sql . " = ";
+    // Check if the code is valid (escaped since 1.0.23)
+    $e_code = escape_string( (string) $code );
+    $sql = "SELECT code FROM private_links WHERE code='$e_code'";
     $result_set = selectQuery( $sql );
     if( ($result_set === NULL) || (mysqli_num_rows($result_set) == 0) ){
         return false;
     }
     $timestamp = currentTimeMilliseconds();
-    $sql = "UPDATE private_links SET is_used='1', last_used_on='$timestamp' WHERE code='$code'";
+    $sql = "UPDATE private_links SET is_used='1', last_used_on='$timestamp' WHERE code='$e_code'";
     //echo $sql;
     $rows = updateQuery( $sql );
     if( $rows > 0 ){
