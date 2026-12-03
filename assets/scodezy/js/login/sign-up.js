@@ -27,15 +27,6 @@ function initSignUpButton(){
     var e_retype_password      = getElementByID( 'retype_password' );
     var e_accept_terms         = getElementByID( 'terms' );
     
-    // Pre-fill temporary values to the form elements
-    ///*
-    e_first_name.val( 'aaaa' );
-    e_last_name.val( 'aaaa' );
-    e_user_id.val( 'aaaa' );
-    e_email.val( 'unknown0492@gmail.com' );
-    e_password.val( 'aaaa' );
-    e_retype_password.val( 'aaaa' );
-    //*/
    
     e_btn_sign_up.on( 'click', function(){
         
