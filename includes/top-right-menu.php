@@ -70,8 +70,8 @@ if( $top_user ){
                             <!--end::Aside mobile toggle-->
                             <!--begin::Mobile logo-->
                             <div class="d-flex align-items-center flex-grow-1 flex-lg-grow-0">
-                                <a href="index.html" class="d-lg-none">
-                                    <img alt="Logo" src="assets/media/logos/demo13-small.svg" class="h-25px" />
+                                <a href="<?= WEBSITE_ADMINPANEL_URL ?>" class="d-lg-none">
+                                    <img alt="Logo" src="assets/scodezy/media/logo/logo-admin.png" class="logo" style="max-width: 150px; object-fit: contain;" />
                                 </a>
                             </div>
                             <!--end::Mobile logo-->
